@@ -29,6 +29,7 @@ import net.pl3x.map.core.command.CommandHandler;
 import net.pl3x.map.core.command.Sender;
 import net.pl3x.map.core.command.parser.PlatformParsers;
 import net.pl3x.map.core.command.parser.WorldParser;
+import net.pl3x.map.core.log.Logger;
 import org.bukkit.plugin.Plugin;
 import org.incendo.cloud.Command;
 import org.incendo.cloud.SenderMapper;
@@ -48,15 +49,7 @@ public class BukkitCommandManager implements CommandHandler {
                 ExecutionCoordinator.simpleCoordinator(),
                 SenderMapper.create(BukkitSender::create, Sender::getSender));
 
-        if (getManager().hasCapability(CloudBukkitCapabilities.NATIVE_BRIGADIER)) {
-            getManager().registerBrigadier();
-            CloudBrigadierManager<Sender, ?> brigadier = getManager().brigadierManager();
-            if (brigadier != null) {
-                brigadier.setNativeNumberSuggestions(false);
-                brigadier.registerMapping(new TypeToken<WorldParser<Sender>>() {
-                }, builder -> builder.cloudSuggestions().toConstant(StringArgumentType.string()));
-            }
-        } else if (getManager().hasCapability(CloudBukkitCapabilities.ASYNCHRONOUS_COMPLETION)) {
+        if (!registerBrigadier() && getManager().hasCapability(CloudBukkitCapabilities.ASYNCHRONOUS_COMPLETION)) {
             getManager().registerAsynchronousCompletions();
         }
 
@@ -65,6 +58,38 @@ public class BukkitCommandManager implements CommandHandler {
         this.root = buildRoot();
         getManager().command(getRoot());
         registerSubcommands();
+    }
+
+    /**
+     * Tries to enable cloud's native Brigadier mappings.
+     * <p>
+     * On Minecraft 26.4+ this fails: cloud-paper's {@code MinecraftArgumentTypes}
+     * reflectively loads {@code net.minecraft.commands.synchronization.ArgumentTypeInfos},
+     * which was removed by the 26.4 SerializableArgument rework (the latest released
+     * cloud-paper does not support it yet). If Brigadier is unavailable we fall back
+     * to Bukkit completion handling so commands and tab-completion still work.
+     *
+     * @return true if native Brigadier mappings were registered
+     */
+    private boolean registerBrigadier() {
+        if (!getManager().hasCapability(CloudBukkitCapabilities.NATIVE_BRIGADIER)) {
+            return false;
+        }
+        try {
+            getManager().registerBrigadier();
+        } catch (Throwable t) {
+            Logger.warn("Native Brigadier mappings are not available on this server version "
+                    + "(" + t.getClass().getSimpleName() + "). Falling back to Bukkit tab-completion. "
+                    + "Pl3xMap commands will still work, but suggestions may be less detailed.");
+            return false;
+        }
+        CloudBrigadierManager<Sender, ?> brigadier = getManager().brigadierManager();
+        if (brigadier != null) {
+            brigadier.setNativeNumberSuggestions(false);
+            brigadier.registerMapping(new TypeToken<WorldParser<Sender>>() {
+            }, builder -> builder.cloudSuggestions().toConstant(StringArgumentType.string()));
+        }
+        return true;
     }
 
     @Override
