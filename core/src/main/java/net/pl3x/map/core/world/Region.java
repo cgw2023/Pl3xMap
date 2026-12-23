@@ -53,6 +53,11 @@ public class Region {
     // alternate reader without touching the existing MCA sector-table logic.
     private final boolean blinear;
 
+    // single-slot lazy-read bucket cache, owned by this Region, so repeated
+    // neighbor chunk lookups in the same BLinear bucket do not re-decompress
+    // the entire bucket for every chunk. cleared on new bucket/release.
+    private volatile BLinearV3Region.@Nullable CachedBucket cachedBucket;
+
     public Region(World world, int regionX, int regionZ, Path regionFile) {
         this.world = world;
         this.regionX = regionX;
@@ -92,7 +97,9 @@ public class Region {
         Chunk chunk = this.chunks[index];
         if (chunk == null) {
             try (RandomAccessFile raf = new RandomAccessFile(getRegionFile(), "r")) {
-                chunk = loadChunk(raf, index);
+                chunk = this.blinear
+                        ? BLinearV3Region.loadChunk(this, this.chunkLoader, raf, index)
+                        : loadChunk(raf, index);
             } catch (EOFException | FileNotFoundException ignore) {
             } catch (IOException e) {
                 Logger.severe("Failed to load chunk at region [%d, %d]".formatted(chunkX, chunkZ), e);
@@ -109,6 +116,10 @@ public class Region {
             return;
         }
         try (RandomAccessFile raf = new RandomAccessFile(getRegionFile(), "r")) {
+            if (this.blinear) {
+                BLinearV3Region.loadChunks(this, this.chunkLoader, raf);
+                return;
+            }
             for (int index = 0; index < this.chunks.length; index++) {
                 Pl3xMap.api().getRegionProcessor().checkPaused();
                 loadChunk(raf, index);
@@ -150,6 +161,19 @@ public class Region {
      */
     public void releaseChunks() {
         Arrays.fill(this.chunks, null);
+        this.cachedBucket = null;
+    }
+
+    void setChunk(int index, Chunk chunk) {
+        this.chunks[index] = chunk;
+    }
+
+    BLinearV3Region.@Nullable CachedBucket getCachedBucket() {
+        return this.cachedBucket;
+    }
+
+    void setCachedBucket(BLinearV3Region.@Nullable CachedBucket cachedBucket) {
+        this.cachedBucket = cachedBucket;
     }
 
     @Override

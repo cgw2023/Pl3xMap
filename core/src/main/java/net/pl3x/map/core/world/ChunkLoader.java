@@ -111,7 +111,20 @@ public class ChunkLoader {
      */
     public Chunk load(InputStream decompressedNbt, int index) throws IOException {
         byte[] bytes = decompressedNbt.readAllBytes();
-        return loadNbt(new ByteArrayInputStream(bytes), () -> new ByteArrayInputStream(bytes), index);
+        return load(bytes, 0, bytes.length, index);
+    }
+
+    /**
+     * Same as {@link #load(InputStream, int)}, but reads the NBT directly from
+     * a slice of an existing buffer instead of copying it first. Used by the
+     * BLinear-v3 reader for chunks parsed out of a decompressed bucket.
+     */
+    public Chunk load(byte[] decompressedNbt, int offset, int length, int index) throws IOException {
+        return loadNbt(
+                new ByteArrayInputStream(decompressedNbt, offset, length),
+                () -> new ByteArrayInputStream(decompressedNbt, offset, length),
+                index
+        );
     }
 
     /**
